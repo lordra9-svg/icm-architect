@@ -22,6 +22,7 @@ outside sources/raw/ and _meta/, frontmatter included. --show-cuts lists what ev
 import bisect
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 try:
@@ -46,9 +47,10 @@ problems, warnings, cuts = [], [], []
 
 
 def norm(s):
-    # Keep the letters of every script, and casefold so comparison is case-insensitive.
-    s = s.casefold().replace("’", "'").replace("'", "")
-    return re.sub(r"\s+", " ", re.sub(r"[\W_]+", " ", s)).strip()
+    s = s.lower().replace("’", "'").replace("'", "")
+    # Keep letters/numbers in every script, including their combining marks.
+    s = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in s)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def secs(t):
