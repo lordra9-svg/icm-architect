@@ -13,15 +13,20 @@ folder named with --skip:
   - backticked paths in list items under an Inputs heading, relative to the file or to ROOT.
     A reference (every-run) input must exist; any other input passes if its folder exists,
     since this run's output may not be made yet.
-Fenced code blocks are skipped.
+Fenced code blocks are skipped. Inside a git repository, untracked files that git ignores are
+left out too. Repository-location overrides (GIT_DIR, GIT_WORK_TREE, ...) are ignored so the scan
+targets ROOT, and an explicit GIT_INDEX_FILE is honored only when it lies inside ROOT (named on
+stderr).
 
 --graph FILE also writes the graph it walked, one JSON object per line: first the root (relative
 to FILE), then each file (path, type, title, description, tags) and each link between .md files.
-viz.py draws it.
+Git-ignored untracked files are omitted from the graph and listed on stderr. viz.py draws it.
 """
+import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
@@ -37,6 +42,7 @@ TICK = re.compile(r"`([^`\s]+)`")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LINK_KEYS = re.compile(r"^(?:consumes|produces):\s*(.+)$", re.M)
 IMPORT = re.compile(r"^@(\S+\.md)\s*$")
+FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
 
 
 def front_matter(text):
@@ -65,13 +71,66 @@ def field(front, name):
 def lines_outside_fences(body):
     fence = None
     for line in body.splitlines():
-        s = line.lstrip()
-        if s.startswith("```") or s.startswith("~~~"):
-            mark = s[:3]
-            fence = None if fence == mark else (fence or mark)
+        match = FENCE.match(line.lstrip())
+        if fence is not None:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = None
             continue
-        if fence is None:
+        if match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+        else:
             yield line
+
+
+def git_path():
+    """The git executable. On Windows, skip the current directory so a workspace git.exe cannot run."""
+    if os.name != "nt":
+        return "git"
+    exe = "git.exe"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder or not os.path.isabs(folder):
+            continue
+        candidate = os.path.join(folder, exe)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def inside_root(root, path):
+    """True when path resolves inside root; used to accept only a workspace's own alternate index."""
+    try:
+        root_real = os.path.realpath(root)
+        path_real = os.path.realpath(path)
+    except OSError:
+        return False
+    return path_real.startswith(root_real + os.sep)
+
+
+def git_ignored(root, files):
+    """The files git ignores and does not track. Empty outside a git repository or without git."""
+    if not files:
+        return set()
+    git = git_path()
+    if not git:  # no absolute PATH entry holds git: check every file rather than run a bare name
+        return set()
+    names = b"\0".join(os.fsencode(f.relative_to(root).as_posix()) for f in files) + b"\0"
+    drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    index = os.environ.get("GIT_INDEX_FILE")
+    if index and inside_root(root, index):
+        print(f"note: using GIT_INDEX_FILE={index} for git ignore checks", file=sys.stderr)
+    else:
+        env.pop("GIT_INDEX_FILE", None)
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    try:
+        r = subprocess.run([git, "-C", str(root), "check-ignore", "-z", "--stdin"],
+                           input=names, capture_output=True, env=env)
+    except OSError:  # git not installed
+        return set()
+    if r.returncode not in (0, 1):  # 128: not a git repository
+        return set()
+    return {root / n for n in os.fsdecode(r.stdout).split("\0") if n}
 
 
 def looks_like_path(s):
@@ -81,19 +140,33 @@ def looks_like_path(s):
 
 
 def main():
-    args, skip, graph_out = sys.argv[1:], set(SKIP), None
-    while "--skip" in args:
-        i = args.index("--skip")
-        skip.add(args[i + 1])
-        del args[i:i + 2]
-    if "--graph" in args:
-        i = args.index("--graph")
-        graph_out = Path(args[i + 1]).resolve()
-        del args[i:i + 2]
-    root = Path(args[0]).resolve() if args else Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        usage="%(prog)s [ROOT] [--skip FOLDER ...] [--graph FILE]",
+        description="Check that relative links and Inputs paths resolve.")
+    parser.add_argument("root", nargs="?", metavar="ROOT",
+                        help="folder to scan; defaults to the folder that holds _tools/")
+    parser.add_argument("--skip", action="append", default=[], metavar="FOLDER",
+                        help="folder name to skip (may be repeated)")
+    parser.add_argument("--graph", metavar="FILE",
+                        help="write the walked graph to FILE, one JSON object per line")
+    opts = parser.parse_args()
+    skip, graph_out = set(SKIP), (Path(opts.graph).resolve() if opts.graph else None)
+    skip.update(opts.skip)
+    if opts.root is None:
+        root = Path(__file__).resolve().parent.parent
+    else:
+        root = Path(opts.root).resolve()
+        if not root.is_dir():
+            parser.error(f"ROOT is not an existing directory: {opts.root}")
 
     files = sorted(f for f in root.rglob("*.md")
                    if not any(p.startswith(".") or p in skip for p in f.relative_to(root).parts[:-1]))
+    ignored = git_ignored(root, files)
+    files = [f for f in files if f not in ignored]
+    if graph_out and ignored:
+        skipped = ", ".join(sorted(f.relative_to(root).as_posix() for f in ignored))
+        print(f"warning: {len(ignored)} git-ignored untracked file(s) omitted from the graph: {skipped}",
+              file=sys.stderr)
     broken, nodes, edges, checked = [], [], [], 0
 
     def link(f, rel, target):
@@ -123,7 +196,6 @@ def main():
             if h:
                 in_inputs = h.group(2).strip().lower() == "inputs"
                 title = title or (h.group(2) if h.group(1) == "#" else "")
-                continue
             imp = IMPORT.match(line.strip())
             if imp and not re.match(r"^(~|/|[A-Za-z]:)", imp.group(1)):  # home or absolute paths aren't the tree's
                 link(f, rel, imp.group(1))

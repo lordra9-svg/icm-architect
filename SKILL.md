@@ -100,7 +100,7 @@ Walk it cold, as an agent with no memory:
 - Can you state status purely from what exists on disk, including any `check.md` verdicts?
 - Is any routing file carrying content? Move it to a shelf; leave a pointer.
 - Is any fact stored in two places? Pick one home; link from the other.
-- Does `python -I _tools/links.py` pass (or, with no Python, does every link you follow resolve)? After a restructure, it shows every link and contract input inside the tree still resolves; consumers outside it are the owner's list from step 4.
+- Does `python -I _tools/links.py` pass (or, with no Python, does every link you follow resolve)? After a restructure, it shows every link and contract input inside the tree still resolves; consumers outside it are the owner's list from step 4. It skips files git ignores and does not track, so a passing run covers only the files it checked: verify any ignored, untracked note you still treat as active separately (or track it).
 - Does one contract plus its inputs stay under about 8,000 tokens?
 - Is every broken invariant explained where it breaks?
 

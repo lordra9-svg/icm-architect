@@ -22,6 +22,7 @@ outside sources/raw/ and _meta/, frontmatter included. --show-cuts lists what ev
 import bisect
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 try:
@@ -47,7 +48,14 @@ problems, warnings, cuts = [], [], []
 
 def norm(s):
     s = s.lower().replace("’", "'").replace("'", "")
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", s)).strip()
+    # Keep letters/numbers in every script, including their combining marks.
+    s = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def negation_view(s):
+    """Text with non-ASCII characters as separators, as the old normalization gave the negation check."""
+    return "".join(c if c.isascii() else " " for c in s)
 
 
 def secs(t):
@@ -114,7 +122,13 @@ def load_sources(root):
 
 def check_quote(text, key, position, sources):
     """Return (error or None, warning or None, cut gaps)."""
-    pieces = [norm(p) for p in re.split(r"\.\.\.|…", text) if norm(p)]
+    parts = re.split(r"\.\.\.|…", text)
+    pieces = [norm(p) for p in parts]
+    if not any(pieces):
+        return "no words left to check", None, []
+    if len(parts) > 1 and any(not p for p in pieces[1:-1]):
+        return "a piece of a cut quote is too short to verify", None, []
+    pieces = [p for p in pieces if p]
     if len(pieces) > 1 and any(len(p.split()) < 2 for p in pieces):
         return "a piece of a cut quote is too short to verify", None, []
     kind, data = sources[key]
@@ -126,6 +140,8 @@ def check_quote(text, key, position, sources):
         if not m:
             return "the citation has no page", None, []
         first, last = int(m.group(1)), int(m.group(2) or m.group(1))
+        if first > last:
+            return "the page range ends before it starts", None, []
         absent = [n for n in range(first, last + 1) if n not in data]
         if absent:
             return f"page {absent[0]} is not in the source", None, []
@@ -135,6 +151,8 @@ def check_quote(text, key, position, sources):
     if not m:
         return "the citation has no timestamp", None, []
     start, end = secs(m.group(1)), secs(m.group(2) or m.group(1))
+    if start > end:
+        return "the timestamp range ends before it starts", None, []
     times = [t for t, _ in data]
     lo, hi = bisect.bisect_right(times, start) - 1, bisect.bisect_right(times, end) - 1
     wide = " ".join(p for _, p in data[max(0, lo - 1): hi + 2])
@@ -208,7 +226,7 @@ def main():
                 warnings.append(f"{where}: {warn}")
             if "..." in quote or "…" in quote:
                 cuts.append((where, quote, gaps))
-                dropped = [g for g in gaps if NEGATION.search(g)]
+                dropped = [g for g in gaps if NEGATION.search(negation_view(g))]
                 if dropped and not error:
                     problems.append(f"{where}: a cut drops a negation: ...{dropped[0][:60]}...")
         for m in ANY_QUOTE.finditer(text_q):

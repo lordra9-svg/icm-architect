@@ -65,6 +65,9 @@ def main():
     out = None
     if "-o" in args:
         i = args.index("-o")
+        if i + 1 >= len(args):
+            print(__doc__, file=sys.stderr)
+            sys.exit(2)
         out = Path(args[i + 1]).resolve()
         del args[i:i + 2]
     if not args:
@@ -75,16 +78,20 @@ def main():
 
     folders = [root.name for root, _, _ in graphs]
     ids, nodes, names = {}, [], []
-    for root, items, _ in graphs:
+    for graph_index, (root, items, _) in enumerate(graphs, 1):
         names.append(heading_of(root / "AGENTS.md") or heading_of(root / "CLAUDE.md") or heading_of(root / "index.md") or root.name)
         prefix = root.name if folders.count(root.name) == 1 else f"{root.parent.name}/{root.name}"
         for n in items:
             if Path(n["node"]).name.lower() in CATALOGS:
                 continue
-            nid = (f"{prefix}/" if many else "") + n["node"][:-3]
-            ids[(root / n["node"]).resolve()] = nid
+            path = (root / n["node"]).resolve()
+            if path in ids:  # The same note can appear in overlapping graph inputs.
+                continue
+            display_id = (f"{prefix}/" if many else "") + n["node"][:-3]
+            nid = f"{graph_index}/{display_id}" if many else display_id
+            ids[path] = nid
             tags = [t.strip() for t in (n.get("tags") or "").strip("[]").split(",") if t.strip()]
-            nodes.append({"data": {"id": nid, "label": n["title"], "type": n["type"] or "untyped",
+            nodes.append({"data": {"id": nid, "displayId": display_id, "label": n["title"], "type": n["type"] or "untyped",
                                    "description": n["description"], "tags": tags, "size": 30,
                                    "resource": Path(os.path.relpath(root / n["node"], out.parent)).as_posix()}})
 
@@ -101,11 +108,16 @@ def main():
             raw = target[1:-1] if target.startswith("<") else target
             if re.match(r"^[a-z]+:", raw) or raw.startswith("#"):
                 return m.group(0)
-            path = (file.parent / urllib.parse.unquote(raw.split("#")[0])).resolve()
+            target_path, separator, fragment = raw.partition("#")
+            path = (file.parent / urllib.parse.unquote(target_path)).resolve()
             if path in ids:
-                return f"[{label}](/{ids[path]}.md)"
+                return f"[{label}](/{urllib.parse.quote(ids[path])}.md)"  # the page decodes it back to the id
             if path.exists():
-                return f"[{label}]({urllib.parse.quote(Path(os.path.relpath(path, out.parent)).as_posix())})"
+                relative = Path(os.path.relpath(path, out.parent)).as_posix()
+                url = urllib.parse.quote(relative) + separator + fragment
+                if target.startswith("<"):
+                    url = f"<{url}>"
+                return f"[{label}]({url})"
             return m.group(0)
         return LINK.sub(fix, body_of(file))
 
@@ -131,7 +143,8 @@ def main():
               "root": max(degree, key=degree.get) if degree else (nodes[0]["data"]["id"] if nodes else "")}
     data = json.dumps(bundle, ensure_ascii=False).replace("</", "<\\/")
     html = SHELL.replace("__NAME__", json.dumps(" + ".join(names))).replace("__DATA__", data)
-    out.write_text(html, encoding="utf-8", newline="\n")
+    with out.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(html)
     print(f"wrote {out.name}: {len(nodes)} nodes, {len(edges)} edges")
 
 
@@ -489,7 +502,7 @@ window.BUNDLE = __DATA__;
     chip.style.background = data.color;
 
     document.getElementById("detail-title").textContent = data.label;
-    document.getElementById("detail-id").textContent = conceptId;
+    document.getElementById("detail-id").textContent = data.displayId;
     document.getElementById("detail-description").textContent = data.description || "—";
 
     const resourceEl = document.getElementById("detail-resource");
@@ -556,7 +569,10 @@ window.BUNDLE = __DATA__;
       const href = a.getAttribute("href");
       if (!href) return;
       if (href.startsWith("/") && href.endsWith(".md")) {
-        const target = href.slice(1, -3);
+        let target = null;
+        try {
+          target = decodeURIComponent(href.slice(1, -3));
+        } catch (e) {}  // a hand-written link may hold a stray %
         if (nodeIndex[target]) {
           a.className = "internal";
           a.setAttribute("href", "javascript:void(0)");
