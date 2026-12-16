@@ -83,6 +83,19 @@ class IgnoredFiles(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("scratch.md: missing.md", r.stdout)
 
+    def test_an_alternate_index_keeps_a_tracked_file_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=GIT_ENV)
+            alt = Path(tmp) / ".git" / "index-alt"
+            env = dict(GIT_ENV, GIT_INDEX_FILE=str(alt))
+            subprocess.run(["git", "-C", str(root), "add", "-f", "scratch.md"],
+                           check=True, env=env)
+            r = run(root, env=env)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("scratch.md: missing.md", r.stdout)
+            self.assertIn("GIT_INDEX_FILE", r.stderr)
+
     def test_graph_reports_git_ignored_files_it_omits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = workspace(tmp)
