@@ -84,15 +84,15 @@ def git_ignored(root, files):
     """The files git ignores and does not track. Empty outside a git repository or without git."""
     if not files:
         return set()
-    names = "\0".join(f.relative_to(root).as_posix() for f in files) + "\0"
+    names = b"\0".join(os.fsencode(f.relative_to(root).as_posix()) for f in files) + b"\0"
     try:
         r = subprocess.run(["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
-                           input=names.encode("utf-8"), capture_output=True)
+                           input=names, capture_output=True)
     except OSError:  # git not installed
         return set()
     if r.returncode not in (0, 1):  # 128: not a git repository
         return set()
-    return {root / n for n in r.stdout.decode("utf-8").split("\0") if n}
+    return {root / n for n in os.fsdecode(r.stdout).split("\0") if n}
 
 
 def looks_like_path(s):

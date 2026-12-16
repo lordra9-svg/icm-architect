@@ -79,6 +79,12 @@ class QuoteMatchingTests(unittest.TestCase):
         self.assertIsNotNone(self.check("alpha beta", "alpha beta", "timed", None))
         self.assertIsNotNone(self.check("gamma delta ... alpha beta", "alpha beta and gamma delta"))
 
+    def test_boundary_cuts_are_allowed_but_interior_empty_pieces_are_not(self):
+        self.assertIsNone(self.check("... gamma delta", "alpha beta and gamma delta"))
+        self.assertIsNone(self.check("alpha beta ...", "alpha beta and gamma delta"))
+        self.assertIsNotNone(self.check("alpha beta ... ... gamma delta",
+                                        "alpha beta and gamma delta"))
+
     def test_wrong_timestamp_is_rejected(self):
         sources = {"source": ("timed", [(0, quotes.norm("目标引文")),
                                         (60, quotes.norm("第一段")),

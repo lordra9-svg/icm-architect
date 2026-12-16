@@ -121,7 +121,7 @@ def check_quote(text, key, position, sources):
     pieces = [norm(p) for p in parts]
     if not any(pieces):
         return "no words left to check", None, []
-    if len(parts) > 1 and any(not p for p in pieces):
+    if len(parts) > 1 and any(not p for p in pieces[1:-1]):
         return "a piece of a cut quote is too short to verify", None, []
     pieces = [p for p in pieces if p]
     if len(pieces) > 1 and any(len(p.split()) < 2 for p in pieces):
