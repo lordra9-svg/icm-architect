@@ -122,6 +122,12 @@ class QuoteCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("a cut drops a negation", result.stdout)
 
+    def test_english_negation_adjacent_to_non_ascii_is_still_rejected(self):
+        result = self.run_checker("we should not中文 remove this rule",
+                                  "we should ... remove this rule")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("a cut drops a negation", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

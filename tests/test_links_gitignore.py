@@ -26,9 +26,10 @@ links = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(links)
 
 
-def run(root):
-    return subprocess.run([sys.executable, "-I", str(LINKS), str(root)],
-                          capture_output=True, text=True, encoding="utf-8", env=GIT_ENV)
+def run(root, *args, env=None):
+    return subprocess.run([sys.executable, "-I", str(LINKS), str(root), *args],
+                          capture_output=True, text=True, encoding="utf-8",
+                          env=GIT_ENV if env is None else env)
 
 
 def workspace(tmp):
@@ -69,6 +70,28 @@ class IgnoredFiles(unittest.TestCase):
             # the check-ignore payload must use the filesystem encoding rather than UTF-8.
             weird = Path(tmp) / os.fsdecode(b"caf\xe9.md")
             self.assertEqual(links.git_ignored(Path(tmp), [weird]), set())
+
+    def test_a_stray_git_dir_does_not_hide_a_tracked_file(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = workspace(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=GIT_ENV)
+            subprocess.run(["git", "-C", str(root), "add", "-f", "scratch.md"], check=True,
+                           env=GIT_ENV)
+            subprocess.run(["git", "init", "-q", other], check=True, env=GIT_ENV)
+            env = dict(GIT_ENV, GIT_DIR=str(Path(other) / ".git"))
+            r = run(root, env=env)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("scratch.md: missing.md", r.stdout)
+
+    def test_graph_reports_git_ignored_files_it_omits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=GIT_ENV)
+            graph = Path(tmp) / "graph.jsonl"
+            r = run(root, "--graph", str(graph))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("omitted from the graph", r.stderr)
+            self.assertIn("build/draft.md", r.stderr)
 
     def test_outside_a_git_repo_every_file_is_checked(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -18,7 +18,7 @@ left out too.
 
 --graph FILE also writes the graph it walked, one JSON object per line: first the root (relative
 to FILE), then each file (path, type, title, description, tags) and each link between .md files.
-viz.py draws it.
+Git-ignored untracked files are omitted from the graph and listed on stderr. viz.py draws it.
 """
 import argparse
 import json
@@ -85,9 +85,13 @@ def git_ignored(root, files):
     if not files:
         return set()
     names = b"\0".join(os.fsencode(f.relative_to(root).as_posix()) for f in files) + b"\0"
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                        "GIT_NAMESPACE", "GIT_PREFIX")}
     try:
         r = subprocess.run(["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
-                           input=names, capture_output=True)
+                           input=names, capture_output=True, env=env)
     except OSError:  # git not installed
         return set()
     if r.returncode not in (0, 1):  # 128: not a git repository
@@ -125,6 +129,10 @@ def main():
                    if not any(p.startswith(".") or p in skip for p in f.relative_to(root).parts[:-1]))
     ignored = git_ignored(root, files)
     files = [f for f in files if f not in ignored]
+    if graph_out and ignored:
+        skipped = ", ".join(sorted(f.relative_to(root).as_posix() for f in ignored))
+        print(f"warning: {len(ignored)} git-ignored untracked file(s) omitted from the graph: {skipped}",
+              file=sys.stderr)
     broken, nodes, edges, checked = [], [], [], 0
 
     def link(f, rel, target):

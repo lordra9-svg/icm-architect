@@ -53,6 +53,11 @@ def norm(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def negation_view(s):
+    """Text with non-ASCII characters as separators, as the old normalization gave the negation check."""
+    return "".join(c if c.isascii() else " " for c in s)
+
+
 def secs(t):
     n = 0
     for part in t.split(":"):
@@ -221,7 +226,7 @@ def main():
                 warnings.append(f"{where}: {warn}")
             if "..." in quote or "…" in quote:
                 cuts.append((where, quote, gaps))
-                dropped = [g for g in gaps if NEGATION.search(g)]
+                dropped = [g for g in gaps if NEGATION.search(negation_view(g))]
                 if dropped and not error:
                     problems.append(f"{where}: a cut drops a negation: ...{dropped[0][:60]}...")
         for m in ANY_QUOTE.finditer(text_q):
