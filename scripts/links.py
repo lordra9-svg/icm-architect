@@ -15,7 +15,8 @@ folder named with --skip:
     since this run's output may not be made yet.
 Fenced code blocks are skipped. Inside a git repository, untracked files that git ignores are
 left out too. Repository-location overrides (GIT_DIR, GIT_WORK_TREE, ...) are ignored so the scan
-targets ROOT, while an explicit GIT_INDEX_FILE is honored and named on stderr.
+targets ROOT, and an explicit GIT_INDEX_FILE is honored only when it lies inside ROOT (named on
+stderr).
 
 --graph FILE also writes the graph it walked, one JSON object per line: first the root (relative
 to FILE), then each file (path, type, title, description, tags) and each link between .md files.
@@ -92,25 +93,38 @@ def git_path():
         candidate = os.path.join(folder, exe)
         if os.path.isfile(candidate):
             return candidate
-    return exe
+    return None
+
+
+def inside_root(root, path):
+    """True when path resolves inside root; used to accept only a workspace's own alternate index."""
+    try:
+        root_real = os.path.realpath(root)
+        path_real = os.path.realpath(path)
+    except OSError:
+        return False
+    return path_real.startswith(root_real + os.sep)
 
 
 def git_ignored(root, files):
     """The files git ignores and does not track. Empty outside a git repository or without git."""
     if not files:
         return set()
+    git = git_path()
+    if not git:  # no absolute PATH entry holds git: check every file rather than run a bare name
+        return set()
     names = b"\0".join(os.fsencode(f.relative_to(root).as_posix()) for f in files) + b"\0"
     drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
             "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
     env = {k: v for k, v in os.environ.items() if k not in drop}
     index = os.environ.get("GIT_INDEX_FILE")
-    if index and not os.environ.get("GIT_DIR"):
+    if index and inside_root(root, index):
         print(f"note: using GIT_INDEX_FILE={index} for git ignore checks", file=sys.stderr)
     else:
         env.pop("GIT_INDEX_FILE", None)
     env["NoDefaultCurrentDirectoryInExePath"] = "1"
     try:
-        r = subprocess.run([git_path(), "-C", str(root), "check-ignore", "-z", "--stdin"],
+        r = subprocess.run([git, "-C", str(root), "check-ignore", "-z", "--stdin"],
                            input=names, capture_output=True, env=env)
     except OSError:  # git not installed
         return set()

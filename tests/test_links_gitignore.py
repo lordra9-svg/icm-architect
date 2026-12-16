@@ -96,6 +96,33 @@ class IgnoredFiles(unittest.TestCase):
             self.assertIn("scratch.md: missing.md", r.stdout)
             self.assertIn("GIT_INDEX_FILE", r.stderr)
 
+    def test_an_alternate_index_inside_root_is_kept_with_git_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=GIT_ENV)
+            alt = Path(tmp) / ".git" / "index-alt"
+            env = dict(GIT_ENV, GIT_DIR=str(Path(tmp) / ".git"), GIT_INDEX_FILE=str(alt))
+            subprocess.run(["git", "-C", str(root), "add", "-f", "scratch.md"],
+                           check=True, env=env)
+            r = run(root, env=env)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("scratch.md: missing.md", r.stdout)
+            self.assertIn("GIT_INDEX_FILE", r.stderr)
+
+    def test_a_foreign_alternate_index_is_not_used(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = workspace(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=GIT_ENV)
+            subprocess.run(["git", "-C", str(root), "add", "-f", "scratch.md"],
+                           check=True, env=GIT_ENV)
+            subprocess.run(["git", "init", "-q", other], check=True, env=GIT_ENV)
+            foreign = Path(other) / ".git" / "index-alt"
+            subprocess.run(["git", "-C", other, "read-tree", "--empty"], check=True,
+                           env=dict(GIT_ENV, GIT_INDEX_FILE=str(foreign)))
+            r = run(root, env=dict(GIT_ENV, GIT_INDEX_FILE=str(foreign)))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("scratch.md: missing.md", r.stdout)
+
     def test_graph_reports_git_ignored_files_it_omits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = workspace(tmp)
